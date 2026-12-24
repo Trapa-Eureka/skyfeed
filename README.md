@@ -363,6 +363,7 @@ skyfeed/
 ├── docs/
 │   ├── requirements.md   # requirements with ids; tests name the id they cover
 │   ├── drills.md         # what the failure drills showed, and what they do not cover
+│   ├── feature-review.md # every feature traced through the code, with what was found (not yet fixed)
 │   ├── images/           # screenshots used in this README, taken from the running console
 │   └── demo/             # the demo video and its preview, recorded by `pnpm demo`
 ├── .claude/
