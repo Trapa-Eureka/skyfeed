@@ -75,12 +75,14 @@ public final class TelemetryCheck {
             return new Rejected(sensorId, "sensorId in the payload (" + message.get("sensorId").asText() + ") is not the one in the topic");
         }
         try {
-            Instant ts = java.time.OffsetDateTime.parse(message.get("ts").asText()).toInstant();
+            // Instant.parse reads the same forms as the api does, leap seconds included.
+            Instant ts = Instant.parse(message.get("ts").asText());
             if (ts.isAfter(clock.instant().plus(MAX_FUTURE))) {
                 return new Rejected(sensorId, "ts " + message.get("ts").asText() + " is more than " + MAX_FUTURE.toMinutes() + " minutes ahead of the receive time");
             }
         } catch (DateTimeParseException e) {
-            // The schema already accepted it as a date-time; a format Java cannot parse is left to the later stages.
+            // The schema accepts a few forms that cannot be checked here. Forwarding them would skip the check.
+            return new Rejected(sensorId, "ts " + message.get("ts").asText() + " cannot be read as an instant");
         }
         return new Accepted(sensorId, new String(payload, StandardCharsets.UTF_8));
     }

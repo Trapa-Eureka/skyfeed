@@ -69,9 +69,24 @@ class TelemetryCheckTest {
         assertInstanceOf(Accepted.class, drift.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
         TelemetryCheck late = new TelemetryCheck(Clock.fixed(ts.plusSeconds(86_400), ZoneOffset.UTC));
         assertInstanceOf(Accepted.class, late.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        TelemetryCheck atLimit = new TelemetryCheck(Clock.fixed(ts.minus(Duration.ofMinutes(5)), ZoneOffset.UTC));
+        assertInstanceOf(Accepted.class, atLimit.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        TelemetryCheck overLimit = new TelemetryCheck(Clock.fixed(ts.minus(Duration.ofMinutes(5).plusSeconds(1)), ZoneOffset.UTC));
+        assertInstanceOf(Rejected.class, overLimit.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
         TelemetryCheck behind = new TelemetryCheck(Clock.fixed(ts.minus(Duration.ofDays(365)), ZoneOffset.UTC));
         Rejected rejected = assertInstanceOf(Rejected.class, behind.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
         assertTrue(rejected.reason().contains("ahead of the receive time"), rejected.reason());
+    }
+
+    @Test
+    @DisplayName("R-ING-02 a far-future ts written in an unusual form cannot slip past the check")
+    void rejectsFutureTimestampInUnusualForms() throws IOException {
+        String payload = new String(example("telemetry.v1.valid.json"), StandardCharsets.UTF_8);
+        // A leap second (which the api's parser reads), an offset, a space and more than nanosecond precision.
+        for (String ts : new String[] {
+                "2099-12-31T23:59:60Z", "2099-12-31T23:59:59+09:00", "2099-12-31 23:59:59Z", "2099-12-31T23:59:59.0000000001Z"}) {
+            rejected(TOPIC, payload.replace("2026-11-17T06:00:00.000Z", ts));
+        }
     }
 
     @Test

@@ -122,15 +122,8 @@ export function MapView({ config, aircraft, sensors, now, selectedAircraft, sele
       if (area.lamin < area.lamax && area.lomin < area.lomax) handlers.current.onAreaChange(area);
     };
     // The subscription must not wait for the background style: if it cannot be fetched, "load" never fires.
-    let lastArea = "";
-    const reportAreaOnce = () => {
-      const key = JSON.stringify(instance.getBounds().toArray());
-      if (key === lastArea) return;
-      lastArea = key;
-      reportArea();
-    };
-    reportAreaOnce();
-    instance.on("resize", reportAreaOnce);
+    // Later changes of the area, a resize included, arrive as "moveend".
+    reportArea();
     instance.on("load", () => {
       instance.addSource("track", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       instance.addLayer({ id: "track", type: "line", source: "track", paint: { "line-color": "#3987e5", "line-width": 2, "line-opacity": 0.9 } });
