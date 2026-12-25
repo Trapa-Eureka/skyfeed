@@ -26,6 +26,7 @@ Phases refer to the [Roadmap](../README.md#roadmap).
 | R-API-03 | `GET` endpoints return: sensors with their latest reading and status; a telemetry series for one sensor and time range; current aircraft; the recent track of one aircraft. The status of a sensor follows from the age of its latest reading: online, then degraded after 10 seconds, then offline after 30 seconds (both configurable). | 3 | `services/api`: `RestApiTest`; `scripts/smoke.sh` |
 | R-API-04 | The API is described by an OpenAPI document served by the service. | 3 | `services/api`: `PlatformTest`; `scripts/smoke.sh` |
 | R-API-05 | Schema changes are applied only through versioned migrations. | 3 | `services/api`: `PlatformTest`. Hibernate runs with `ddl-auto=validate`, so the service does not start if an entity and the migrated tables disagree. |
+| R-API-06 | A record the database will never accept (for example a text value with a NUL character) does not hold up its partition: it is copied unchanged, with the reason, to a dead-letter topic (`telemetry.dlq.v1` or `adsb.state.dlq.v1`) and the records after it are stored. Any other storage failure, such as the database being away, is retried until it succeeds. The two are told apart by the error code of the database, so a faulty schema change that refuses good records would dead-letter them as well. | 3 | `services/api`: `UnstorableRecordsTest`, `KafkaToDatabaseTest` |
 
 ## Real-time gateway
 

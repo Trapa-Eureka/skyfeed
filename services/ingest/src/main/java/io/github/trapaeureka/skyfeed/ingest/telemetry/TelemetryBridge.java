@@ -22,8 +22,9 @@ import org.jboss.logging.Logger;
 
 /**
  * Forwards sensor telemetry from MQTT to Kafka (R-ING-01). A message that fails the contract goes to the
- * dead-letter topic with the reason instead (R-ING-02). The MQTT message is acknowledged only after Kafka
- * has accepted the record, so a reading is delivered at least once.
+ * dead-letter topic with the reason instead (R-ING-02). Delivery is not guaranteed: the MQTT session is not
+ * kept, so readings published while this service is down are lost, and whether the client acknowledges a
+ * message to the broker before or after Kafka has accepted it has not been verified.
  */
 @ApplicationScoped
 public class TelemetryBridge {

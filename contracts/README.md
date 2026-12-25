@@ -8,8 +8,9 @@ Every message that crosses a service boundary is described here. The JSON Schema
 |---|---|---|---|---|---|
 | MQTT | `sensors/{sensorId}/telemetry` (QoS 1) | none | [telemetry.v1](telemetry.v1.schema.json) | sensors (the simulator) | `ingest` |
 | Kafka | `telemetry.v1` | `sensorId` | [telemetry.v1](telemetry.v1.schema.json) | `ingest` | `api`, `gateway` |
-| Kafka | `telemetry.dlq.v1` | the `sensorId` from the MQTT topic, or none if the topic had no usable one | the rejected payload exactly as received; headers `reason` (why it was rejected) and `mqtt-topic` (where it came from) | `ingest` | people, tools |
+| Kafka | `telemetry.dlq.v1` | the `sensorId` from the MQTT topic, or none if the topic had no usable one | what was refused, exactly as received; header `reason` (why). From `ingest`: the rejected MQTT payload, with `mqtt-topic` (where it came from). From `api`: a `telemetry.v1` record the database refuses, with `kafka_dlt-*` headers (original topic, partition, offset, failure) | `ingest`, `api` | people, tools |
 | Kafka | `adsb.state.v1` | `icao24` | [adsb.state.v1](adsb.state.v1.schema.json) | `ingest` | `api`, `gateway` |
+| Kafka | `adsb.state.dlq.v1` | `icao24` | an `adsb.state.v1` record the database refuses, unchanged; header `reason` and `kafka_dlt-*` headers | `api` | people, tools |
 | Kafka | `sensor.status.v1` | `sensorId` | [sensor.status.v1](sensor.status.v1.schema.json) | `api` (through its outbox) | `gateway` |
 
 The Kafka topics are created by the `kafka-init` container in [compose.yaml](../compose.yaml), with 3 partitions each. Automatic topic creation is off, so a misspelled topic name fails instead of creating a new topic.

@@ -15,6 +15,7 @@ The numbers below are from two runs on 2026-11-17 on a developer machine (macOS,
 
 ## What the drills do not cover
 
+- **`ingest` down or restarting.** Not drilled. Readings published in that time are lost: `ingest` keeps no MQTT session, so the broker does not hold them for it.
 - **A Kafka outage longer than two minutes.** `ingest` gives up on a record when Kafka has not accepted it for the producer's delivery timeout (two minutes by default). Readings older than that are counted as `failed` and lost. This was not drilled.
 - **A crash, as opposed to a stop.** `docker compose stop` lets a process shut down in order. Killing a broker or the database mid-write was not tried.
 - **Loss of the data volumes.** Every drill keeps the Kafka and PostgreSQL volumes.

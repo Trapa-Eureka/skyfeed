@@ -3,7 +3,7 @@
 One pipeline for two live feeds: **sensor telemetry** from ground stations (MQTT) and **aircraft positions** (ADS-B), brought together through Kafka by Java microservices and shown on a web console that updates over WebSockets.
 
 > **Status: complete (all phases done).**
-> One command starts everything: simulated sensors and recorded (or live) aircraft data flow through MQTT and Kafka into PostgreSQL, a REST API serves the stored data, a WebSocket gateway pushes live updates, and a web console shows the aircraft on a map beside the state of the sensors. Stopping and restarting Kafka, PostgreSQL or the MQTT broker is survived without touching a service ([failure drills](docs/drills.md)). An MCP server gives AI agents a read-only view of the topics. All 28 requirements are named by a test. A headless CMS (Strapi) for operator notices and sensor site details can be switched on. It runs on a developer machine; it is not deployed anywhere, by choice (see [Roadmap](#roadmap)). Each row in [Features](#features) is `Done` only after it has run on a real machine.
+> One command starts everything: simulated sensors and recorded (or live) aircraft data flow through MQTT and Kafka into PostgreSQL, a REST API serves the stored data, a WebSocket gateway pushes live updates, and a web console shows the aircraft on a map beside the state of the sensors. Stopping and restarting Kafka, PostgreSQL or the MQTT broker is survived without touching a service ([failure drills](docs/drills.md)). An MCP server gives AI agents a read-only view of the topics. All 29 requirements are named by a test. A headless CMS (Strapi) for operator notices and sensor site details can be switched on. It runs on a developer machine; it is not deployed anywhere, by choice (see [Roadmap](#roadmap)). Each row in [Features](#features) is `Done` only after it has run on a real machine.
 
 **Jump to:** [Demo](#demo) · [Quick start](#quick-start) · [Architecture](#architecture) · [Tech stack](#tech-stack) · [Roadmap](#roadmap) · [Requirements](docs/requirements.md) · [Message contracts](contracts/README.md) · [Failure drills](docs/drills.md)
 
@@ -72,7 +72,7 @@ Everything in the diagram exists. The console reads the stored state through the
 | Feature | Status |
 |---|---|
 | Short `CLAUDE.md`, safety hook, README check hook, `sync-readme` skill | Done (hook tests pass: `node --test .claude/hooks/*.test.mjs`) |
-| Requirements with ids ([docs/requirements.md](docs/requirements.md)) | Done (28 requirements, each named by at least one test; `pnpm trace` checks it) |
+| Requirements with ids ([docs/requirements.md](docs/requirements.md)) | Done (29 requirements, each named by at least one test; `pnpm trace` checks it) |
 | One-command local stack: Kafka, Mosquitto, PostgreSQL (Docker Compose) | Done (`pnpm stack:smoke` passes: services healthy, topics exist, MQTT and replay data flow, database answers) |
 | Message contracts (JSON Schema) with valid and invalid examples | Done (checked by the simulator tests) |
 | Sensor simulator: five ground stations publishing over MQTT | Done (every reading valid against the contract; repeatable for a given seed) |
@@ -92,7 +92,7 @@ Everything in the diagram exists. The console reads the stored state through the
 | Recovery after Kafka, PostgreSQL or MQTT broker restarts, with no service restarted | Done (`pnpm drill`: each is stopped for 20 s; data flowed again 3 to 30 s after the part was back, over two runs; results in [docs/drills.md](docs/drills.md)) |
 | Metrics on every service: age of the last message per source or topic, Kafka consumer lag, counters | Done (asserted in each service's tests and in the smoke test; nothing collects them yet) |
 | Read-only MCP server over the Kafka topics: list topics, recent messages, consumer lag | Done (tested over HTTP against a real Kafka: the tools answer, and calling them changes nothing; checked by the smoke test) |
-| Requirement-to-test check (`pnpm trace`) | Done (unit-tested; run on this repository: 28 of 28 requirements named by a test) |
+| Requirement-to-test check (`pnpm trace`) | Done (unit-tested; run on this repository: 29 of 29 requirements named by a test) |
 | Local AI review of a change: a `safety-reviewer` subagent and a `review-changes` skill for Claude Code | Done (run once, on the change that added it: 12 findings, checked against the code; the ones that held were fixed before the commit, among them an MCP tool that could return part of a topic as if it were all of it) |
 | Recorded demo, made by a script (`pnpm demo`) | Done (recorded against the running stack; the frames were checked) |
 | Optional headless CMS (Strapi 5): operator notices and sensor site details, shown by the console | Done, opt-in (`pnpm cms:up`; `pnpm cms:check` passed with the CMS up: content served, changes by a visitor refused, console shows it in a real browser). Not part of `pnpm verify` |
@@ -160,7 +160,7 @@ Once it is up:
 | **Console** | `http://localhost:3000` |
 | Sensor telemetry over MQTT | `mqtt://localhost:11883`, topic `sensors/{sensorId}/telemetry` |
 | Aircraft states in the OpenSky format | `http://localhost:18090/api/states/all` |
-| Kafka | `localhost:19092`, topics `telemetry.v1`, `telemetry.dlq.v1`, `adsb.state.v1`, `sensor.status.v1` |
+| Kafka | `localhost:19092`, topics `telemetry.v1`, `telemetry.dlq.v1`, `adsb.state.v1`, `adsb.state.dlq.v1`, `sensor.status.v1` |
 | `ingest` health and counters | `http://localhost:8081/q/health/ready` |
 | REST API | `http://localhost:8080/api/v1/…` (see [Usage](#usage)); OpenAPI document at `http://localhost:8080/v3/api-docs`; health at `http://localhost:8080/actuator/health` |
 | Live feed (WebSocket) | `ws://localhost:8082/ws/v1` (see [Usage](#usage)); health and counters at `http://localhost:8082/q/health/ready` |
@@ -417,7 +417,7 @@ The project is built with an AI coding agent (Claude Code), set up so that the a
 - The live feed sends changes only and has no memory, so the console loads the current state from the REST API when it connects. The status shown per sensor is worked out by the console from the age of the readings, so it stays honest when the feed is down; the status changes pushed by the backend fill the event list.
 - The slow-client behaviour of the gateway was tested with a simulated stuck client, not by congesting a real connection.
 - The live feed has no authentication and does not check where a connection comes from. Like every other port it is published on `127.0.0.1` only.
-- Delivery from MQTT to Kafka is at least once, so a reading can appear twice in `telemetry.v1`; consumers must cope with that (`api` does: it stores such a reading once). If Kafka stays unreachable longer than the producer keeps retrying (two minutes by default), the readings of that period are lost: they are logged and counted but not kept for later. A 20-second outage was drilled and lost nothing; a longer one was not drilled.
+- Delivery from MQTT to Kafka is not guaranteed. Readings published while `ingest` is down or restarting are lost: it keeps no MQTT session and the broker keeps nothing on disk. A reading can also appear twice in `telemetry.v1`; consumers must cope with that (`api` does: it stores such a reading once). If Kafka stays unreachable longer than the producer keeps retrying (two minutes by default), the readings of that period are lost: they are logged and counted but not kept for later. A 20-second outage was drilled and lost nothing; a longer one was not drilled.
 - Nothing is ever deleted from the database, the outbox included. At the default rates the telemetry table grows by about 216,000 rows a day; there is no retention job yet.
 - The sensor status follows from the age of the latest reading, by the sensor's own timestamps, so a sensor whose clock is wrong would get the wrong status. A change is noticed at the next check (every 2 seconds), so its event can be that much late.
 - Readings a sensor takes while the MQTT broker is away are lost; the simulated sensors do not buffer. See [docs/drills.md](docs/drills.md) for this and for what the drills leave out (long outages, crashes, lost volumes, more than one instance of a service).

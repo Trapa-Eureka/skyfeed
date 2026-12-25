@@ -2,6 +2,15 @@ package io.github.trapaeureka.skyfeed.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.testcontainers.kafka.KafkaContainer;
+import io.github.trapaeureka.skyfeed.api.aircraft.AdsbStateMessage;
 import io.github.trapaeureka.skyfeed.api.aircraft.AircraftPositionRepository;
 import io.github.trapaeureka.skyfeed.api.aircraft.AircraftRepository;
 import io.github.trapaeureka.skyfeed.api.telemetry.SensorRepository;
@@ -24,6 +33,8 @@ class KafkaToDatabaseTest extends ApiTestBase {
     AircraftPositionRepository positions;
     @Autowired
     AircraftRepository aircraft;
+    @Autowired
+    KafkaContainer kafkaContainer;
 
     @Test
     @DisplayName("R-API-01 R-API-02 telemetry from Kafka is stored; the same record sent twice is stored once")
@@ -67,5 +78,41 @@ class KafkaToDatabaseTest extends ApiTestBase {
         kafka.send("telemetry.v1", id, json.writeValueAsString(reading(id, now(), 1, 36.4)));
 
         await("the valid reading to be stored", () -> readings.countBySensorId(id) == 1);
+    }
+
+    @Test
+    @DisplayName("R-API-06 a record the database refuses goes to the dead-letter topic and the records after it are stored")
+    void refusedRecordDoesNotBlock() throws Exception {
+        String icao24 = newIcao24();
+        Instant ts = now();
+        // PostgreSQL does not take a NUL character in text.
+        String refused = json.writeValueAsString(new AdsbStateMessage(icao24, "TEST1", "No" + (char) 0 + "where", ts, ts,
+                14.0, 121.0, 1000.0, 1100.0, false, 200.0, 90.0, 0.0, "1200", "replay"));
+
+        kafka.send("adsb.state.v1", icao24, refused);
+        kafka.send("adsb.state.v1", icao24, json.writeValueAsString(state(icao24, ts.plusSeconds(10), 14.1)));
+
+        await("the state after the refused one to be stored", () -> aircraft.findById(icao24).isPresent());
+        assertEquals(1, positions.countByIcao24(icao24));
+
+        try (var consumer = new KafkaConsumer<String, String>(Map.of(
+                "bootstrap.servers", kafkaContainer.getBootstrapServers(),
+                "group.id", "dead-letter-test-" + icao24,
+                "auto.offset.reset", "earliest"), new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of("adsb.state.dlq.v1"));
+            List<String> dead = new ArrayList<>();
+            List<String> reasons = new ArrayList<>();
+            await("the refused record on the dead-letter topic", () -> {
+                consumer.poll(Duration.ofMillis(200)).forEach(r -> {
+                    if (icao24.equals(r.key())) {
+                        dead.add(r.value());
+                        reasons.add(new String(r.headers().lastHeader("reason").value(), StandardCharsets.UTF_8));
+                    }
+                });
+                return !dead.isEmpty();
+            });
+            assertEquals(refused, dead.get(0));
+            assertEquals("the database refuses the record", reasons.get(0));
+        }
     }
 }

@@ -21,10 +21,10 @@ docker compose up -d --build --wait || fail "docker compose up"
 pass "stack started and every service is healthy"
 
 topics="$(docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list)"
-for topic in telemetry.v1 telemetry.dlq.v1 adsb.state.v1 sensor.status.v1; do
+for topic in telemetry.v1 telemetry.dlq.v1 adsb.state.v1 adsb.state.dlq.v1 sensor.status.v1; do
   echo "$topics" | grep -qx "$topic" || fail "Kafka topic $topic is missing"
 done
-pass "Kafka topics exist: telemetry.v1, telemetry.dlq.v1, adsb.state.v1, sensor.status.v1"
+pass "Kafka topics exist: telemetry.v1, telemetry.dlq.v1, adsb.state.v1, adsb.state.dlq.v1, sensor.status.v1"
 
 messages="$(docker compose exec -T mosquitto mosquitto_sub -h localhost -t 'sensors/+/telemetry' -C 5 -W 20 || true)"
 count="$(echo "$messages" | grep -c '"sensorId"' || true)"
