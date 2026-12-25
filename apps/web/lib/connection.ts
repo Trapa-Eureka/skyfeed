@@ -1,3 +1,4 @@
+import { ClockOffset } from "./clock";
 import { parseServerMessage } from "./messages";
 import type { Area, ConnectionState, ServerMessage } from "./types";
 
@@ -25,6 +26,8 @@ export interface LiveConnectionOptions {
   onConnected: () => void;
   /** The gateway's clock minus this machine's clock, in ms, measured from heartbeats. */
   onClockOffset?: (offsetMs: number) => void;
+  /** A clock that never jumps, in ms; only used to notice that the wall clock did. */
+  monotonicNow?: () => number;
   /** How long an outage may last before the state changes from reconnecting to disconnected. */
   disconnectedAfterMs?: number;
 }
@@ -42,7 +45,8 @@ const MISSED_HEARTBEATS = 3;
  * intervals is treated as broken and replaced.
  */
 export class LiveConnection {
-  private readonly options: Required<Omit<LiveConnectionOptions, "onClockOffset">> & Pick<LiveConnectionOptions, "onClockOffset">;
+  private readonly options: Required<Omit<LiveConnectionOptions, "onClockOffset" | "monotonicNow">> & Pick<LiveConnectionOptions, "onClockOffset">;
+  private readonly clock: ClockOffset;
   private socket: SocketLike | null = null;
   private state: ConnectionState = "reconnecting";
   private subscription: Subscription | null = null;
@@ -60,6 +64,7 @@ export class LiveConnection {
       disconnectedAfterMs: 15_000,
       ...options,
     };
+    this.clock = new ClockOffset(options.monotonicNow);
   }
 
   start(): void {
@@ -99,7 +104,7 @@ export class LiveConnection {
       const message = parseServerMessage(event.data);
       if (!message) return;
       if (message.type === "hello") this.heartbeatMs = message.heartbeatSeconds * 1000;
-      if (message.type === "heartbeat") this.options.onClockOffset?.(Date.parse(message.ts) - Date.now());
+      if (message.type === "heartbeat") this.options.onClockOffset?.(this.clock.add(Date.parse(message.ts)));
       this.watchSilence();
       if (this.state !== "connected") {
         this.attempts = 0;

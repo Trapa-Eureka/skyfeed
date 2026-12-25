@@ -1,5 +1,5 @@
 import { ageSeconds } from "./age";
-import type { AdsbState, Area, Sensor, SensorStatusEvent, Telemetry } from "./types";
+import type { AdsbState, Area, Reading, Sensor, SensorStatusEvent, Telemetry, TrackPoint } from "./types";
 
 /** Everything the console knows about the live picture. Updates return a new object; nothing is changed in place. */
 export interface Picture {
@@ -68,4 +68,29 @@ export function pruneAircraft(picture: Picture, nowMs: number, expireSeconds: nu
     }
   }
   return aircraft ? { ...picture, aircraft } : picture;
+}
+
+/**
+ * The series of one sensor: stored readings plus those held from the live feed, oldest first, each once,
+ * covering `windowMs` up to the newest.
+ */
+export function mergeReadings(held: readonly Reading[], stored: readonly Reading[], windowMs: number): Reading[] {
+  const key = (reading: Reading) => `${Date.parse(reading.ts)}:${reading.seq}`;
+  const known = new Set(stored.map(key));
+  const all = [...stored, ...held.filter((reading) => !known.has(key(reading)))].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const newest = all[all.length - 1];
+  return newest ? all.filter((reading) => Date.parse(reading.ts) >= Date.parse(newest.ts) - windowMs) : all;
+}
+
+/** The track with a live position added, unless it is not newer than the end of the track or has not moved. */
+export function extendTrack(track: TrackPoint[], { ts, lat, lon }: TrackPoint): TrackPoint[] {
+  const last = track[track.length - 1];
+  if (last && (Date.parse(ts) <= Date.parse(last.ts) || (last.lat === lat && last.lon === lon))) return track;
+  return [...track, { ts, lat, lon }];
+}
+
+/** A track, oldest first: the stored positions, then the live ones that are newer than the last stored one. */
+export function mergeTrack(held: readonly TrackPoint[], stored: readonly TrackPoint[]): TrackPoint[] {
+  const last = stored[stored.length - 1];
+  return last ? [...stored, ...held.filter((point) => Date.parse(point.ts) > Date.parse(last.ts))] : [...held];
 }

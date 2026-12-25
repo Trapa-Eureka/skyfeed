@@ -33,6 +33,13 @@ export interface Telemetry extends Reading {
   lon: number;
 }
 
+/** One position of an aircraft's track. */
+export interface TrackPoint {
+  ts: string;
+  lat: number;
+  lon: number;
+}
+
 /** A sensor as the console keeps it: where it is and its latest reading. */
 export interface Sensor {
   sensorId: string;

@@ -3,32 +3,30 @@
 import { useEffect, useState } from "react";
 import { ageSeconds, formatAge } from "@/lib/age";
 import type { SensorSite } from "@/lib/cms";
+import { getJson, retrying } from "@/lib/load";
+import { mergeReadings } from "@/lib/store";
 import type { Reading, Sensor } from "@/lib/types";
 import { LineChart, type Point } from "./LineChart";
 
 const WINDOW_MS = 15 * 60 * 1000;
 
-/** The recent series of the selected sensor (R-UI-04): stored readings from the REST API, extended by the live feed. */
-export function SensorCharts({ sensor, now, site }: { sensor: Sensor; now: number | null; site: SensorSite | null }) {
+/** The recent series of the selected sensor (R-UI-04): stored readings from the REST API, extended by the live feed, loaded again when the feed comes back. */
+export function SensorCharts({ sensor, feedEpoch, now, site }: { sensor: Sensor; feedEpoch: number; now: number | null; site: SensorSite | null }) {
   const [readings, setReadings] = useState<Reading[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/v1/sensors/${sensor.sensorId}/telemetry?limit=600`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`answered ${response.status}`))))
-      .then((stored: Reading[]) => {
-        if (cancelled) return;
-        // Readings that arrived over the feed while this was loading are newer than the stored ones: keep both.
-        setReadings((live) => [...stored, ...live.filter((r) => !stored.some((s) => s.ts === r.ts && s.seq === r.seq))].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)));
+  useEffect(
+    () =>
+      retrying(async (signal) => {
+        const stored = (await getJson(`/api/v1/sensors/${sensor.sensorId}/telemetry?limit=600`, signal)) as Reading[];
+        if (signal.aborted) return;
+        // Keep what arrived over the feed meanwhile: it can be newer than the stored readings.
+        setReadings((held) => mergeReadings(held, stored, WINDOW_MS));
         setError(null);
-      })
-      .catch((cause: Error) => !cancelled && setError(cause.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [sensor.sensorId]);
+      }, setError),
+    [sensor.sensorId, feedEpoch],
+  );
 
   // Each new latest reading from the feed is added to the series.
   const latest = sensor.latest;

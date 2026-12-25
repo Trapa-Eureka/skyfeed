@@ -159,6 +159,56 @@ describe("connection to the gateway", () => {
     expect(offsets).toEqual([2000]);
   });
 
+  it("R-UI-02 a heartbeat that arrives late does not make the data look younger", () => {
+    const offsets: number[] = [];
+    connection.stop();
+    connection = new LiveConnection({
+      url: "ws://test/ws/v1",
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      onState: () => {},
+      onMessage: () => {},
+      onConnected: () => {},
+      onClockOffset: (offset) => offsets.push(offset),
+      monotonicNow: () => Date.now(),
+    });
+    connection.start();
+    last().accept();
+    last().receive({ type: "heartbeat", ts: "2026-11-17T06:00:00.000Z" });
+    vi.advanceTimersByTime(13_000);
+    last().receive({ type: "heartbeat", ts: "2026-11-17T06:00:05.000Z" }); // 8 s on the way
+    expect(offsets).toEqual([0, 0]);
+  });
+
+  it("R-UI-02 after the wall clock jumps, older heartbeat samples are dropped", () => {
+    let monotonic = 0;
+    const offsets: number[] = [];
+    connection.stop();
+    connection = new LiveConnection({
+      url: "ws://test/ws/v1",
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      onState: () => {},
+      onMessage: () => {},
+      onConnected: () => {},
+      onClockOffset: (offset) => offsets.push(offset),
+      monotonicNow: () => monotonic,
+    });
+    connection.start();
+    last().accept();
+    last().receive({ type: "heartbeat", ts: "2026-11-17T06:00:00.000Z" });
+    vi.setSystemTime(new Date("2026-11-17T06:03:05Z")); // set 3 minutes ahead, 5 s later
+    monotonic = 5_000;
+    last().receive({ type: "heartbeat", ts: "2026-11-17T06:00:05.000Z" });
+    expect(offsets).toEqual([0, -180_000]);
+  });
+
   it("after stop nothing reconnects", () => {
     connection.start();
     last().accept();

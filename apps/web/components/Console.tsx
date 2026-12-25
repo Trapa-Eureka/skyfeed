@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ageSeconds, sensorStatus } from "@/lib/age";
 import { isNotice, isSensorSite, readCmsAnswer, type CmsState, type Notice, type SensorSite } from "@/lib/cms";
 import { LiveConnection } from "@/lib/connection";
+import { allParts, getJson, retrying } from "@/lib/load";
 import { isAdsbState, isSensorStatusEvent } from "@/lib/messages";
 import { EMPTY, inArea, pruneAircraft, sensorFromTelemetry, withAircraft, withEvents, withSensors, type Picture } from "@/lib/store";
 import type { AdsbState, Area, ConnectionState, ConsoleConfig, Sensor, SensorStatusEvent, ServerMessage } from "@/lib/types";
@@ -14,12 +15,6 @@ import { SensorCharts } from "./SensorCharts";
 import { SensorEvents } from "./SensorEvents";
 import { SensorPanel } from "./SensorPanel";
 import { StatusBar } from "./StatusBar";
-
-async function getJson(path: string): Promise<unknown> {
-  const response = await fetch(path, { cache: "no-store" });
-  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
-  return response.json();
-}
 
 function toSensors(value: unknown): Sensor[] {
   if (!Array.isArray(value)) return [];
@@ -43,21 +38,35 @@ export function Console({ config }: { config: ConsoleConfig }) {
   const [selectedSensor, setSelectedSensor] = useState<string | null>(null);
   const [selectedAircraft, setSelectedAircraft] = useState<string | null>(null);
 
+  // Counts the times the feed came up: what was loaded before an outage is loaded again.
+  const [feedEpoch, setFeedEpoch] = useState(0);
+
   const clockOffset = useRef(0);
+  const cancelReload = useRef<() => void>(() => {});
   const area = useRef<Area | null>(null);
   const live = useRef<LiveConnection | null>(null);
 
-  /** The feed sends changes only, so the state at this moment comes from the REST API. */
-  const reload = useCallback(async () => {
-    try {
-      const [aircraft, sensors, recent] = await Promise.all([getJson("/api/v1/aircraft"), getJson("/api/v1/sensors"), getJson("/api/v1/sensor-events?limit=30")]);
-      setEvents((current) => withEvents(current, (Array.isArray(recent) ? recent : []).filter(isSensorStatusEvent)));
-      const states = (Array.isArray(aircraft) ? aircraft : []).filter(isAdsbState).filter((state: AdsbState) => !area.current || inArea(state, area.current));
-      setPicture((current) => withSensors(withAircraft(current, states), toSensors(sensors)));
-      setLoadError(null);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "the stored data could not be loaded");
-    }
+  /**
+   * The feed sends changes only, so the state at this moment comes from the REST API. Tried until it works; a
+   * newer call replaces one that is still running or waiting.
+   */
+  const reload = useCallback(() => {
+    cancelReload.current();
+    cancelReload.current = retrying(async (signal) => {
+      const part = async (path: string, apply: (items: unknown[]) => void) => {
+        const answer = await getJson(path, signal);
+        if (!signal.aborted) apply(Array.isArray(answer) ? answer : []);
+      };
+      await allParts([
+        part("/api/v1/aircraft", (items) => {
+          const states = items.filter(isAdsbState).filter((state: AdsbState) => !area.current || inArea(state, area.current));
+          setPicture((current) => withAircraft(current, states));
+        }),
+        part("/api/v1/sensors", (items) => setPicture((current) => withSensors(current, toSensors(items)))),
+        part("/api/v1/sensor-events?limit=30", (items) => setEvents((current) => withEvents(current, items.filter(isSensorStatusEvent)))),
+      ]);
+      if (!signal.aborted) setLoadError(null);
+    }, setLoadError);
   }, []);
 
   useEffect(() => {
@@ -77,14 +86,20 @@ export function Console({ config }: { config: ConsoleConfig }) {
       url: config.wsUrl,
       onState: setConnection,
       onMessage,
-      onConnected: () => void reload(),
+      onConnected: () => {
+        setFeedEpoch((epoch) => epoch + 1);
+        reload();
+      },
       onClockOffset: (offset) => (clockOffset.current = offset),
     });
     live.current = connectionToGateway;
     // The map may have reported its area before this connection existed (child effects run first).
     if (area.current) connectionToGateway.subscribe({ area: area.current, sensors: true });
     connectionToGateway.start();
-    return () => connectionToGateway.stop();
+    return () => {
+      connectionToGateway.stop();
+      cancelReload.current();
+    };
   }, [config.wsUrl, reload]);
 
   // Optional CMS content: notices and sensor site details. Asked for at the start and once a minute; when there
@@ -125,7 +140,7 @@ export function Console({ config }: { config: ConsoleConfig }) {
       area.current = next;
       live.current?.subscribe({ area: next, sensors: true });
       setPicture((current) => pruneAircraft(current, Date.now() + clockOffset.current, config.aircraftExpireSeconds, next));
-      void reload();
+      reload();
     },
     [config.aircraftExpireSeconds, reload],
   );
@@ -160,6 +175,7 @@ export function Console({ config }: { config: ConsoleConfig }) {
             now={now}
             selectedAircraft={selectedAircraft}
             selectedSensor={selectedSensor}
+            feedEpoch={feedEpoch}
             onAreaChange={onAreaChange}
             onSelectAircraft={setSelectedAircraft}
             onSelectSensor={setSelectedSensor}
@@ -170,7 +186,7 @@ export function Console({ config }: { config: ConsoleConfig }) {
         </section>
         <aside className="side" aria-label="Sensors">
           <SensorPanel sensors={sensors} now={now} config={config} selected={selectedSensor} onSelect={setSelectedSensor} />
-          {sensor && <SensorCharts key={sensor.sensorId} sensor={sensor} now={now} site={cms.sites.find((site) => site.sensorId === sensor.sensorId) ?? null} />}
+          {sensor && <SensorCharts key={sensor.sensorId} sensor={sensor} feedEpoch={feedEpoch} now={now} site={cms.sites.find((site) => site.sensorId === sensor.sensorId) ?? null} />}
           <SensorEvents events={events} now={now} />
         </aside>
       </main>

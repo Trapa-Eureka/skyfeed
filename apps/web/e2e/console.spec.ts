@@ -178,10 +178,26 @@ test("R-OPS-01 R-RT-02 when the sensors go silent the console shows them offline
   await expect.poll(() => page.locator('.ac[data-stale="false"]').count(), { timeout: 90_000 }).toBeGreaterThan(5);
 });
 
+test("R-UI-03 stored data that fails to load is tried again until it loads", async ({ page }) => {
+  // The map and the feed each ask for the picture at the start, so fail for as long as the test says, not a count.
+  let broken = true;
+  await page.route("**/api/v1/sensor-events*", (route) => (broken ? route.fulfill({ status: 502, body: "{}" }) : route.continue()));
+  await openConsole(page);
+  await expect(page.getByTestId("load-error")).toBeVisible();
+  broken = false;
+  await expect(page.getByTestId("load-error")).toHaveCount(0);
+});
+
 test("R-UI-03 R-UI-02 when the live feed goes down the console says so, marks old values stale, and recovers by itself", async ({ page }) => {
   await openConsole(page);
   await expect(page.getByTestId("feed-down")).toHaveCount(0);
 
+  await sensorRow(page, "gs-iloilo").getByRole("button", { name: "gs-iloilo" }).click();
+  await aircraft(page).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("aircraft-card")).toBeVisible();
+
+  let reloaded: Promise<unknown> | undefined;
   compose("stop", "gateway");
   try {
     // The state is on screen within seconds, and after a longer outage it is called disconnected.
@@ -199,9 +215,15 @@ test("R-UI-03 R-UI-02 when the live feed goes down the console says so, marks ol
     await expect(page.locator('.ac[data-stale="false"]')).toHaveCount(0, { timeout: 45_000 });
     await expect(page.locator('.ac[data-stale="true"] .ac-stale').first()).toBeVisible();
     await expect(page.getByTestId("aircraft-count")).toContainText("stale");
+    // The chart and the track were loaded before the outage; they must be asked for again after it.
+    reloaded = Promise.all([
+      page.waitForRequest((request) => request.url().includes("/sensors/gs-iloilo/telemetry"), { timeout: 90_000 }),
+      page.waitForRequest((request) => request.url().includes("/track"), { timeout: 90_000 }),
+    ]);
   } finally {
     compose("start", "gateway");
   }
+  await reloaded;
 
   // No reload: the console reconnects, fetches the current picture and the marks go away.
   await expect(connection(page)).toHaveAttribute("data-state", "connected", { timeout: 60_000 });

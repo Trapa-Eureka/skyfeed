@@ -3,7 +3,9 @@
 import { type GeoJSONSource, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type StyleSpecification } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { ageSeconds, formatAge, formatAltitude, sensorStatus } from "@/lib/age";
-import type { AdsbState, Area, ConsoleConfig, Sensor } from "@/lib/types";
+import { getJson, retrying } from "@/lib/load";
+import { extendTrack, mergeTrack } from "@/lib/store";
+import type { AdsbState, Area, ConsoleConfig, Sensor, TrackPoint } from "@/lib/types";
 
 interface Props {
   config: ConsoleConfig;
@@ -12,6 +14,8 @@ interface Props {
   now: number | null;
   selectedAircraft: string | null;
   selectedSensor: string | null;
+  /** Changes each time the live feed comes up. */
+  feedEpoch: number;
   onAreaChange: (area: Area) => void;
   onSelectAircraft: (icao24: string | null) => void;
   onSelectSensor: (sensorId: string | null) => void;
@@ -78,7 +82,7 @@ function onActivate(element: HTMLElement, action: () => void) {
  * with the age of its data and a STALE mark when that age passes the limit (R-UI-02). Aircraft and sensors are
  * ordinary page elements placed on the map, so they can be read by keyboard, screen reader and tests alike.
  */
-export function MapView({ config, aircraft, sensors, now, selectedAircraft, selectedSensor, onAreaChange, onSelectAircraft, onSelectSensor }: Props) {
+export function MapView({ config, aircraft, sensors, now, selectedAircraft, selectedSensor, feedEpoch, onAreaChange, onSelectAircraft, onSelectSensor }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const aircraftMarkers = useRef(new globalThis.Map<string, Marker>());
@@ -214,50 +218,45 @@ export function MapView({ config, aircraft, sensors, now, selectedAircraft, sele
   }, [sensors, now, ready, selectedSensor, config.sensorDegradedSeconds, config.sensorOfflineSeconds]);
 
   // Track of the selected aircraft: stored positions from the REST API, then extended by the live position.
-  const track = useRef<{ icao24: string; points: [number, number][] } | null>(null);
+  const track = useRef<{ icao24: string; points: TrackPoint[] } | null>(null);
+  const drawTrack = () => {
+    const points = (track.current?.points ?? []).map((point): [number, number] => [point.lon, point.lat]);
+    (map.current?.getSource("track") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: points.length > 1 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: points } }] : [],
+    });
+  };
   useEffect(() => {
-    const instance = map.current;
-    if (!instance || !ready) return;
-    const source = instance.getSource("track") as GeoJSONSource | undefined;
-    const draw = (points: [number, number][]) =>
-      source?.setData({
-        type: "FeatureCollection",
-        features: points.length > 1 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: points } }] : [],
-      });
+    if (!map.current || !ready) return;
     if (!selectedAircraft) {
       track.current = null;
-      draw([]);
+      drawTrack();
       return;
     }
-    let cancelled = false;
-    track.current = { icao24: selectedAircraft, points: [] };
-    draw([]);
-    fetch(`/api/v1/aircraft/${selectedAircraft}/track`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : []))
-      .then((points: { lat: number; lon: number }[]) => {
-        if (cancelled || track.current?.icao24 !== selectedAircraft) return;
-        track.current.points = points.map((point) => [point.lon, point.lat]);
-        draw(track.current.points);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedAircraft, ready]);
+    // After a reconnect the line held so far stays until the stored one has arrived.
+    if (track.current?.icao24 !== selectedAircraft) track.current = { icao24: selectedAircraft, points: [] };
+    drawTrack();
+    // Failures are tried again quietly: the live positions are drawn meanwhile.
+    return retrying(
+      async (signal) => {
+        const stored = (await getJson(`/api/v1/aircraft/${selectedAircraft}/track`, signal, [])) as TrackPoint[];
+        if (signal.aborted || track.current?.icao24 !== selectedAircraft) return;
+        track.current.points = mergeTrack(track.current.points, stored);
+        drawTrack();
+      },
+      () => {},
+    );
+  }, [selectedAircraft, ready, feedEpoch]);
 
   useEffect(() => {
     const current = track.current;
-    const instance = map.current;
-    if (!current || !instance || !ready) return;
+    if (!current || !map.current || !ready) return;
     const state = aircraft.find((a) => a.icao24 === current.icao24);
     if (!state) return;
-    const last = current.points[current.points.length - 1];
-    if (last && last[0] === state.lon && last[1] === state.lat) return;
-    current.points = [...current.points, [state.lon, state.lat]];
-    (instance.getSource("track") as GeoJSONSource | undefined)?.setData({
-      type: "FeatureCollection",
-      features: current.points.length > 1 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: current.points } }] : [],
-    });
+    const points = extendTrack(current.points, state);
+    if (points === current.points) return;
+    current.points = points;
+    drawTrack();
   }, [aircraft, ready]);
 
   return (
