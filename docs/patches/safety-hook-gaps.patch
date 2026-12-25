@@ -1,15 +1,22 @@
 --- a/.claude/hooks/block-dangerous.mjs
 +++ b/.claude/hooks/block-dangerous.mjs
-@@ -31,16 +31,41 @@
+@@ -31,16 +31,48 @@
  
  // ---------- 3) Dangerous shell command patterns ----------
  const RM_RECURSIVE = /\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\b|\brm\s+--recursive\b/;
 -const DANGEROUS_RM_TARGET = /(?:^|\s)(?:\/|\/\*|~\/?|~\/\*|\$HOME\/?|\$\{HOME\}\/?|\.\.\/?|\.\/?\*?|\*|\/(?:Users|home|etc|usr|var|bin|sbin|System|Library|Volumes)(?:\/\S*)?)(?=\s|$)/;
-+const DANGEROUS_RM_TARGET = /(?:^|\s)(?:\/|\/\*|~\/?|~\/\*|\$HOME\/?\*?|\$\{HOME\}\/?\*?|\.\.\/?|\.\/?\*?|\*|\/(?:Users|home|etc|usr|var|bin|sbin|System|Library|Volumes)(?:\/\S*)?)(?=\s|$)/;
++const DANGEROUS_RM_TARGET = /(?:^|\s)(?:\/|\/\*|~\/?|~\/\*|\$HOME(?:\/?\*|\/(?:\.\*)?)?|\$\{HOME\}(?:\/?\*|\/(?:\.\*)?)?|\.\.\/?|\.\/?\*?|\*|\/(?:Users|home|etc|usr|var|bin|sbin|System|Library|Volumes)(?:\/\S*)?)(?=\s|$)/;
 +// Quotes around a path or glob do not change what rm deletes. Only the arguments of rm are unquoted.
++// ";", "&" and "|" inside quotes do not end those arguments: the command is split with quotes
++// paired from its start, and each part is read from its first rm.
 +const QUOTED_PATH = /(["'])((?:\/|~|\$HOME|\$\{HOME\}|\.|\*)[^"'\n]*)\1/g;
++const SEGMENT = /(?:[^;&|\n"']|"[^"\n]*"|'[^'\n]*'|["'])+/g;
 +const hasDangerousRmTarget = (c) =>
-+  DANGEROUS_RM_TARGET.test(c) || (c.match(/\brm\b[^;&|\n]*/g) ?? []).some((s) => DANGEROUS_RM_TARGET.test(s.replace(QUOTED_PATH, "$2")));
++  DANGEROUS_RM_TARGET.test(c) ||
++  (c.match(SEGMENT) ?? []).some((s) => {
++    const start = s.search(/\brm\b/);
++    return start >= 0 && DANGEROUS_RM_TARGET.test(s.slice(start).replace(QUOTED_PATH, "$2"));
++  });
  
 +// `git push`, also with global options between the two words (-C <dir>, -c <k=v>, --no-pager, ...).
 +// The last branch excludes the options that take a separate value, so there is one way to read each token.
@@ -45,7 +52,7 @@
    },
    {
      why: "destroys git work (reset --hard / clean -fd / checkout . / restore .)",
-@@ -61,7 +86,9 @@
+@@ -61,7 +93,9 @@
      test: (c) =>
        /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b/i.test(c) ||
        /\bTRUNCATE\s+TABLE\b/i.test(c) ||
@@ -58,7 +65,7 @@
      why: "downloads a remote script and runs it directly (curl | sh)",
 --- a/.claude/hooks/block-dangerous.test.mjs
 +++ b/.claude/hooks/block-dangerous.test.mjs
-@@ -82,6 +82,73 @@
+@@ -82,6 +82,84 @@
    for (const cmd of allowed) assert.equal(bash(cmd).block, false, `should be allowed: ${cmd} (${bash(cmd).reason ?? ""})`);
  });
  
@@ -76,6 +83,11 @@
 +    "rm -rf $HOME/*",
 +    'rm -rf "$HOME"/*',
 +    'rm -rf "${HOME}/*"',
++    "rm -rf $HOME/.*",
++    'rm -rf "${HOME}"/.*',
++    'rm -rf "/Users/someone/R&D"',
++    "rm -rf '/Users/someone/a;b|c'",
++    'rm -rf "a&b" "/"',
 +  ];
 +  for (const cmd of blocked) assert.equal(bash(cmd).block, true, `should be blocked: ${cmd}`);
 +});
@@ -114,6 +126,12 @@
 +    'rm -rf "./apps/web/dist"',
 +    'rm -rf "$TMPDIR/build"',
 +    'grep "." notes.txt && rm -rf dist',
++    'rm -rf dist; ls "/"',
++    'sh -c "rm -rf dist" && ls "/"',
++    'sh -c "rm -rf dist" | grep "."',
++    'echo "rm -rf dist" && ls "/"',
++    'rm -rf "a&b" && ls "/"',
++    "rm -rf $HOME/.cache/skyfeed",
 +    "git -C ../repo push origin main",
 +    "git -c core.pager=cat log -f",
 +    "git -C ../repo status && rm -f out.txt",
