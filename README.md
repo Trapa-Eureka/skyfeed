@@ -144,8 +144,8 @@ The repository is not on GitHub yet; the clone URL is where it will live.
 ## Quick start
 
 ```bash
-pnpm stack:up      # docker compose up -d --build --wait: Kafka, Mosquitto, PostgreSQL, the simulator, the three services, the console and the MCP server
-pnpm stack:smoke   # the same start, then checks that every part answers
+pnpm stack:up      # docker compose up -d --build --wait (a running CMS stays connected): Kafka, Mosquitto, PostgreSQL, the simulator, the three services, the console and the MCP server
+pnpm stack:smoke   # starts the stack without the CMS connection, then checks that every part answers
 pnpm stack:down    # stop; data volumes are kept (docker compose --profile cms down -v also deletes them)
 ```
 

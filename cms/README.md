@@ -17,6 +17,8 @@ pnpm cms:check   # checks the CMS and the console's use of it
 pnpm cms:down    # stops the CMS; the rest keeps running
 ```
 
+While the CMS is running, `pnpm stack:up` keeps the console connected to it (R-CMS-03). A plain `docker compose up`, which `pnpm stack:smoke` also uses, does not: it recreates the console without the CMS address.
+
 - Admin panel: `http://localhost:1337/admin`. The first visit asks you to create the administrator account; that account exists only in your local data volume.
 - An empty CMS is given example content on its first start: five made-up sensor sites and one notice.
 - Content, the database (SQLite) and the generated keys live in the Docker volume `skyfeed_cms-data`.

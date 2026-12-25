@@ -69,3 +69,4 @@ Phases refer to the [Roadmap](../README.md#roadmap).
 |---|---|---|---|
 | R-CMS-01 | With the optional headless CMS running, the console shows the operator notices, and the site details of the selected sensor, as entered in the CMS. A visitor who is not signed in to the CMS can read that content and cannot change it. | 9 | `apps/web`: `test/cms.test.ts`, `e2e/cms.spec.ts`; `scripts/cms.sh check` (`pnpm cms:check`), which starts nothing itself and is not part of `pnpm verify`: it was run by hand with the CMS up. |
 | R-CMS-02 | Without the CMS, or when it does not answer, the console works unchanged: no notices, no site details, and no error about them. | 9 | `apps/web`: `test/cms.test.ts`, `e2e/console.spec.ts` (the default stack has no CMS) |
+| R-CMS-03 | Starting the stack again with `pnpm stack:up` while the optional CMS is running leaves the console connected to it. | 9 | `apps/web`: `test/stack-up.test.ts` (the start script against a stand-in for Docker) |

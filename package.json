@@ -7,7 +7,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "test:hooks": "node --test .claude/hooks/*.test.mjs",
-    "stack:up": "docker compose up -d --build --wait",
+    "stack:up": "bash scripts/stack-up.sh",
     "stack:down": "docker compose --profile cms down",
     "cms:up": "bash scripts/cms.sh up",
     "cms:down": "bash scripts/cms.sh down",
