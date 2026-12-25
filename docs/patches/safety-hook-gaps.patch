@@ -1,0 +1,134 @@
+--- a/.claude/hooks/block-dangerous.mjs
++++ b/.claude/hooks/block-dangerous.mjs
+@@ -31,16 +31,41 @@
+ 
+ // ---------- 3) Dangerous shell command patterns ----------
+ const RM_RECURSIVE = /\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\b|\brm\s+--recursive\b/;
+-const DANGEROUS_RM_TARGET = /(?:^|\s)(?:\/|\/\*|~\/?|~\/\*|\$HOME\/?|\$\{HOME\}\/?|\.\.\/?|\.\/?\*?|\*|\/(?:Users|home|etc|usr|var|bin|sbin|System|Library|Volumes)(?:\/\S*)?)(?=\s|$)/;
++const DANGEROUS_RM_TARGET = /(?:^|\s)(?:\/|\/\*|~\/?|~\/\*|\$HOME\/?\*?|\$\{HOME\}\/?\*?|\.\.\/?|\.\/?\*?|\*|\/(?:Users|home|etc|usr|var|bin|sbin|System|Library|Volumes)(?:\/\S*)?)(?=\s|$)/;
++// Quotes around a path or glob do not change what rm deletes. Only the arguments of rm are unquoted.
++const QUOTED_PATH = /(["'])((?:\/|~|\$HOME|\$\{HOME\}|\.|\*)[^"'\n]*)\1/g;
++const hasDangerousRmTarget = (c) =>
++  DANGEROUS_RM_TARGET.test(c) || (c.match(/\brm\b[^;&|\n]*/g) ?? []).some((s) => DANGEROUS_RM_TARGET.test(s.replace(QUOTED_PATH, "$2")));
+ 
++// `git push`, also with global options between the two words (-C <dir>, -c <k=v>, --no-pager, ...).
++// The last branch excludes the options that take a separate value, so there is one way to read each token.
++const WORD = String.raw`(?:[^\s;&|"']|"[^"\n]*"|'[^'\n]*')`;
++const VALUE_OPTION = String.raw`(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))`;
++const GIT_PUSH = String.raw`\bgit(?:\s+(?:${VALUE_OPTION}\s+${WORD}+|(?!${VALUE_OPTION}\s)-${WORD}+))*\s+push\b`;
++const FORCE_PUSH = new RegExp(GIT_PUSH + String.raw`[^;&|\n]*(?:--force(?!-with-lease)\b|\s-f\b|--force-with-lease\b|\s\+\S+)`);
++
++// A table name, optionally quoted and schema-qualified.
++const SQL_PART = String.raw`(?:\w+|\\?"[^"\\\n]*\\?"|${"`[^`\\n]*`"})`;
++const SQL_NAME = String.raw`${SQL_PART}(?:\.${SQL_PART})*`;
++const DELETE_ALL = new RegExp(String.raw`\bDELETE\s+FROM\s+(?:ONLY\s+)?${SQL_NAME}\s*(?:;|"|'|$)`, "i");
++// TRUNCATE is also an ordinary word and a shell command, so without TABLE it needs a sign of SQL:
++// a database client anywhere in the command (which can also match prose next to "psql"), or a whole
++// statement: at the start, after a quote or ";", and ending with ";", CASCADE, ...
++const SQL_CLIENT = /\b(?:psql|mysql|mariadb|sqlite3)\b/;
++const TRUNCATE_IN_CLIENT = /\bTRUNCATE\s+(?:ONLY\s+)?(?:\w|\\?"|`)/i;
++const TRUNCATE_STATEMENT = new RegExp(
++  String.raw`(?:^|["';])\s*TRUNCATE\s+(?:ONLY\s+)?${SQL_NAME}(?:\s*,\s*${SQL_NAME})*\s*(?:;|\s(?:CASCADE|RESTRICT|RESTART\s+IDENTITY|CONTINUE\s+IDENTITY)\b)`,
++  "i",
++);
++
+ export const DANGEROUS_COMMANDS = [
+   {
+     why: "recursive delete (rm -rf) on a broad target",
+-    test: (c) => RM_RECURSIVE.test(c) && DANGEROUS_RM_TARGET.test(c),
++    test: (c) => RM_RECURSIVE.test(c) && hasDangerousRmTarget(c),
+   },
+   {
+     why: "git force push",
+-    test: (c) => /\bgit\s+push\b[^;&|\n]*(?:--force(?!-with-lease)\b|\s-f\b|--force-with-lease\b|\s\+\S+)/.test(c),
++    test: (c) => FORCE_PUSH.test(c),
+   },
+   {
+     why: "destroys git work (reset --hard / clean -fd / checkout . / restore .)",
+@@ -61,7 +86,9 @@
+     test: (c) =>
+       /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b/i.test(c) ||
+       /\bTRUNCATE\s+TABLE\b/i.test(c) ||
+-      /\bDELETE\s+FROM\s+\w+\s*(?:;|"|'|$)/i.test(c),
++      DELETE_ALL.test(c) ||
++      (SQL_CLIENT.test(c) && TRUNCATE_IN_CLIENT.test(c)) ||
++      TRUNCATE_STATEMENT.test(c),
+   },
+   {
+     why: "downloads a remote script and runs it directly (curl | sh)",
+--- a/.claude/hooks/block-dangerous.test.mjs
++++ b/.claude/hooks/block-dangerous.test.mjs
+@@ -82,6 +82,73 @@
+   for (const cmd of allowed) assert.equal(bash(cmd).block, false, `should be allowed: ${cmd} (${bash(cmd).reason ?? ""})`);
+ });
+ 
++test("blocks recursive deletes of a quoted target", () => {
++  const blocked = [
++    'rm -rf "/"',
++    "rm -rf '~'",
++    'rm -rf "$HOME"',
++    'rm -rf "${HOME}/"',
++    'rm -rf "$HOME"/',
++    'rm -rf "/Users/someone/My Documents"',
++    "rm -r -f '..'",
++    'rm -rf "."',
++    'rm -rf "*"',
++    "rm -rf $HOME/*",
++    'rm -rf "$HOME"/*',
++    'rm -rf "${HOME}/*"',
++  ];
++  for (const cmd of blocked) assert.equal(bash(cmd).block, true, `should be blocked: ${cmd}`);
++});
++
++test("blocks a force push with git global options before push", () => {
++  const blocked = [
++    "git -C ../repo push --force",
++    "git -c push.default=current push -f",
++    'git -C "/tmp/my repo" push --force origin main',
++    "git --no-pager push origin +main",
++    "git --git-dir=.git --work-tree . push --force-with-lease",
++    "git --git-dir .git push -f",
++    'git -c user.name="A B" push -f',
++    'git --work-tree="/tmp/my repo" push -f',
++  ];
++  for (const cmd of blocked) assert.equal(bash(cmd).block, true, `should be blocked: ${cmd}`);
++});
++
++test("blocks schema-qualified DELETE and TRUNCATE without TABLE", () => {
++  const blocked = [
++    "psql -c 'DELETE FROM public.events;'",
++    'psql -c "DELETE FROM public.events"',
++    `psql -c 'DELETE FROM "public"."events"'`,
++    "psql -c 'DELETE FROM ONLY events;'",
++    "psql -c 'TRUNCATE events'",
++    'docker compose exec db psql -U app -c "truncate public.events, sensors"',
++    "echo 'TRUNCATE events;' | docker compose exec -T db psql",
++    "TRUNCATE ONLY events CASCADE",
++  ];
++  for (const cmd of blocked) assert.equal(bash(cmd).block, true, `should be blocked: ${cmd}`);
++});
++
++test("allows harmless commands that resemble the blocked ones", () => {
++  const allowed = [
++    'rm -rf "dist"',
++    'rm -rf "./apps/web/dist"',
++    'rm -rf "$TMPDIR/build"',
++    'grep "." notes.txt && rm -rf dist',
++    "git -C ../repo push origin main",
++    "git -c core.pager=cat log -f",
++    "git -C ../repo status && rm -f out.txt",
++    "git -c a=b -c c=d -c e=f -c g=h -c i=j -c k=l -c m=n -c o=p -c q=r -c s=t -c u=v -c w=x status",
++    "psql -c 'DELETE FROM public.events WHERE id = 1;'",
++    'psql -c "DELETE FROM \\"public\\".\\"events\\" WHERE id = 1"',
++    "truncate -s 0 build.log",
++    'grep -rn "truncate" services',
++    'git commit -m "fix: truncate labels"',
++    "grep -n truncate README.md; git status",
++    'git commit -m "fix: truncate labels; add tests"',
++  ];
++  for (const cmd of allowed) assert.equal(bash(cmd).block, false, `should be allowed: ${cmd} (${bash(cmd).reason ?? ""})`);
++});
++
+ test("blocks writes to secret/data files", () => {
+   const paths = [
+     ".env",
