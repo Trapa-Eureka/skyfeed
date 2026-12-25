@@ -11,6 +11,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +56,22 @@ class TelemetryCheckTest {
         String payload = new String(example("telemetry.v1.valid.json"), StandardCharsets.UTF_8)
                 .replace("2026-11-17T06:00:00.000Z", "yesterday");
         assertTrue(rejected(TOPIC, payload).reason().contains("/ts"), rejected(TOPIC, payload).reason());
+    }
+
+    @Test
+    @DisplayName("R-ING-02 a reading whose ts is far ahead of the receive time is rejected; a small drift and a late value are accepted")
+    void rejectsFutureTimestamp() throws IOException {
+        String payload = new String(example("telemetry.v1.valid.json"), StandardCharsets.UTF_8);
+        Instant ts = Instant.parse("2026-11-17T06:00:00.000Z");
+        TelemetryCheck atTs = new TelemetryCheck(Clock.fixed(ts, ZoneOffset.UTC));
+        assertInstanceOf(Accepted.class, atTs.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        TelemetryCheck drift = new TelemetryCheck(Clock.fixed(ts.minusSeconds(60), ZoneOffset.UTC));
+        assertInstanceOf(Accepted.class, drift.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        TelemetryCheck late = new TelemetryCheck(Clock.fixed(ts.plusSeconds(86_400), ZoneOffset.UTC));
+        assertInstanceOf(Accepted.class, late.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        TelemetryCheck behind = new TelemetryCheck(Clock.fixed(ts.minus(Duration.ofDays(365)), ZoneOffset.UTC));
+        Rejected rejected = assertInstanceOf(Rejected.class, behind.check(TOPIC, payload.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(rejected.reason().contains("ahead of the receive time"), rejected.reason());
     }
 
     @Test

@@ -81,6 +81,8 @@ export function Console({ config }: { config: ConsoleConfig }) {
       onClockOffset: (offset) => (clockOffset.current = offset),
     });
     live.current = connectionToGateway;
+    // The map may have reported its area before this connection existed (child effects run first).
+    if (area.current) connectionToGateway.subscribe({ area: area.current, sensors: true });
     connectionToGateway.start();
     return () => connectionToGateway.stop();
   }, [config.wsUrl, reload]);

@@ -209,3 +209,15 @@ test("R-UI-03 R-UI-02 when the live feed goes down the console says so, marks ol
   await expect(page.locator('[data-testid="sensor-row"][data-status="online"]')).toHaveCount(5, { timeout: 30_000 });
   await expect.poll(() => page.locator('.ac[data-stale="false"]').count(), { timeout: 60_000 }).toBeGreaterThan(5);
 });
+
+test("R-UI-01 when the background map style cannot be fetched the console still subscribes to the live feed", async ({ page }) => {
+  // The style host is unreachable: the map's "load" event never fires. The map is never touched.
+  await page.route(/tiles\.openfreemap\.org/, (route) => route.abort());
+  const subscribed = page.waitForEvent("websocket", (ws) => ws.url().includes("/ws")).then(
+    (ws) => new Promise<string>((resolve) => ws.on("framesent", (frame) => String(frame.payload).includes('"subscribe"') && resolve(String(frame.payload)))),
+  );
+  await page.goto("/");
+  expect(await subscribed).toContain("lamin");
+  await expect(connection(page)).toHaveAttribute("data-state", "connected");
+  await expect(page.getByTestId("map")).toHaveAttribute("data-ready", "false");
+});

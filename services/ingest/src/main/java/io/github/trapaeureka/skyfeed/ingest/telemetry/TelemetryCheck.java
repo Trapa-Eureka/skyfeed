@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.trapaeureka.skyfeed.ingest.contract.ContractSchemas;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -17,6 +21,19 @@ public final class TelemetryCheck {
 
     private static final Pattern TOPIC = Pattern.compile("^sensors/([a-z0-9][a-z0-9-]{0,31})/telemetry$");
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** How far ahead of the receive time a reading's ts may be (clock drift). Further ahead is rejected. */
+    static final Duration MAX_FUTURE = Duration.ofMinutes(5);
+
+    private final Clock clock;
+
+    public TelemetryCheck() {
+        this(Clock.systemUTC());
+    }
+
+    TelemetryCheck(Clock clock) {
+        this.clock = clock;
+    }
 
     public sealed interface Result permits Accepted, Rejected {}
 
@@ -56,6 +73,14 @@ public final class TelemetryCheck {
         }
         if (!sensorId.equals(message.get("sensorId").asText())) {
             return new Rejected(sensorId, "sensorId in the payload (" + message.get("sensorId").asText() + ") is not the one in the topic");
+        }
+        try {
+            Instant ts = java.time.OffsetDateTime.parse(message.get("ts").asText()).toInstant();
+            if (ts.isAfter(clock.instant().plus(MAX_FUTURE))) {
+                return new Rejected(sensorId, "ts " + message.get("ts").asText() + " is more than " + MAX_FUTURE.toMinutes() + " minutes ahead of the receive time");
+            }
+        } catch (DateTimeParseException e) {
+            // The schema already accepted it as a date-time; a format Java cannot parse is left to the later stages.
         }
         return new Accepted(sensorId, new String(payload, StandardCharsets.UTF_8));
     }
